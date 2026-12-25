@@ -1,0 +1,18 @@
+[compile]
+input = "main.lua"
+output = "dist/Demo.qplug"
+root = "."
+line_endings = "lf"
+max_depth = 32
+comments = false
+
+[package]
+mode = "core-and-emulate-v3"
+
+[prepare]
+info = "info.lua"
+bump = "dev"
+
+[deploy]
+# Keep the example separate from any real Designer installation.
+documents = "local-documents"

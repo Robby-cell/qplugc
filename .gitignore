@@ -1,0 +1,4 @@
+/target/
+/examples/demo/dist/
+/examples/demo/local-documents/
+QPLUG_Private_key.xml
