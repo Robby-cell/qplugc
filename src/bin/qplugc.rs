@@ -23,7 +23,7 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Expand Lua directives and emit a .qplug file.
+    /// Expand Lua directives and emit a plain or encrypted plugin.
     #[command(visible_alias = "build")]
     Compile {
         /// Lua entry file or TOML project file.
@@ -43,6 +43,18 @@ enum Command {
         /// Sign with an explicitly supplied RSAKeyValue XML file.
         #[arg(long)]
         signing_key: Option<PathBuf>,
+        /// Prepare metadata using the specified bump or the project's setting (default dev).
+        #[arg(long, value_enum)]
+        bump: Option<Option<Bump>>,
+        /// Override the metadata file used by --bump.
+        #[arg(long, requires = "bump")]
+        info: Option<PathBuf>,
+        /// Emit an encrypted plugin only, using package.output or the mode's extension.
+        #[arg(long)]
+        encrypt: bool,
+        /// Override the package mode for --encrypt.
+        #[arg(short, long, ignore_case = true, requires = "encrypt")]
+        mode: Option<Mode>,
         /// Validate and expand in memory, without writing anything.
         #[arg(long, conflicts_with = "force")]
         check: bool,
@@ -64,7 +76,9 @@ enum Command {
     },
     /// Update info.lua in place, assign a missing GUID and convert to CRLF.
     Prepare {
+        /// Metadata file or TOML project file.
         info: Option<PathBuf>,
+        /// Increment this component (default dev). Use none to keep the version.
         #[arg(long)]
         bump: Option<Bump>,
     },
@@ -85,7 +99,7 @@ enum Command {
 #[optimize(size)]
 fn main() -> Result<()> {
     let mut args = Args::parse();
-    if let Command::Compile { input, .. } = &mut args.command
+    if let Command::Compile { input, .. } | Command::Prepare { info: input, .. } = &mut args.command
         && let Some(project) = input.take_if(|path| {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
@@ -109,6 +123,10 @@ fn main() -> Result<()> {
             max_depth,
             line_endings,
             signing_key,
+            bump,
+            info,
+            encrypt,
+            mode,
             check,
             force,
         } => {
@@ -116,9 +134,17 @@ fn main() -> Result<()> {
             let input = input
                 .or(c.input)
                 .context("Specify input or compile.input")?;
-            let dest = output
-                .or(c.output)
-                .unwrap_or_else(|| input.with_extension("qplug"));
+            let plain = c.output.unwrap_or_else(|| input.with_extension("qplug"));
+            let mode = mode.unwrap_or(cfg.package.mode);
+            let dest = output.unwrap_or_else(|| {
+                if encrypt {
+                    cfg.package
+                        .output
+                        .unwrap_or_else(|| plain.with_extension(mode.extension()))
+                } else {
+                    plain
+                }
+            });
             let opts = Options {
                 comments: comments.unwrap_or(c.comments),
                 root: root.or(c.root),
@@ -126,17 +152,55 @@ fn main() -> Result<()> {
                 max_depth: max_depth.unwrap_or(Options::default().max_depth),
                 ..Default::default()
             };
-            let mut build = opts.build(&input)?;
+            let prepared = if let Some(component) = bump {
+                let path = info.or(cfg.prepare.info).unwrap_or_else(|| {
+                    opts.root
+                        .as_deref()
+                        .unwrap_or_else(|| input.parent().unwrap_or(Path::new(".")))
+                        .join("info.lua")
+                });
+                protect_config(&path)?;
+                let text = scripts::prepared_info(&path, component.unwrap_or(cfg.prepare.bump))?;
+                Some((path, text))
+            } else {
+                None
+            };
+            let mut build = opts.build_with_source(
+                &input,
+                prepared
+                    .as_ref()
+                    .map(|(path, text)| (path.as_path(), text.as_str())),
+            )?;
             if let Some(key) = signing_key {
                 build.sign_with(&key)?;
             }
-            if check {
-                println!("Validated {} ({} bytes)", input.display(), build.code.len());
+            let bytes = if encrypt {
+                let code = build.code.strip_prefix('\u{feff}').unwrap_or(&build.code);
+                mode.encrypt(&package::from_text_mode(code.as_bytes()))?
             } else {
-                protect_config(&dest)?;
-                build.write(&dest, force)?;
-                println!("Compiled {}", dest.display());
+                build.code.into_bytes()
+            };
+            if check {
+                println!("Validated {} ({} bytes)", input.display(), bytes.len());
+                return Ok(());
             }
+            protect_config(&dest)?;
+            // Stage metadata first, but only advance the version once the artifact exists.
+            let pending = if let Some((path, text)) = &prepared {
+                Some((
+                    path,
+                    output::stage(path, text.as_bytes(), &[] as &[&Path], true)?,
+                ))
+            } else {
+                None
+            };
+            output::write(&dest, &bytes, &build.dependencies, force)?;
+            if let Some((path, tmp)) = pending {
+                output::commit(tmp, path, true).with_context(|| {
+                    format!("Wrote {} but failed to update metadata", dest.display())
+                })?;
+            }
+            println!("Compiled {}", dest.display());
         }
         Command::Package {
             input,

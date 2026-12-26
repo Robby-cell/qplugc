@@ -100,6 +100,8 @@ pub struct Compilation {
 }
 struct Compiler<'a> {
     options: &'a Options,
+    source: Option<(PathBuf, &'a str)>,
+    source_used: bool,
     dir: PathBuf,
     root: PathBuf,
     stack: Vec<PathBuf>,
@@ -127,6 +129,15 @@ fn rewrite(
     Ok(out)
 }
 impl Compiler<'_> {
+    fn read_source(&mut self, path: &Path) -> Result<String> {
+        if let Some((id, text)) = &self.source
+            && id == path
+        {
+            self.source_used = true;
+            return Ok(text.trim_start_matches('\u{feff}').to_owned());
+        }
+        read(path)
+    }
     fn resolve(&mut self, path: &Path) -> Result<PathBuf> {
         let id = path
             .canonicalize()
@@ -173,8 +184,9 @@ impl Compiler<'_> {
             }
             self.stack.push(id.clone());
             let child_indent = if self.options.legacy { &prefix } else { "" };
+            let source = self.read_source(&id)?;
             let mut text = self
-                .expand(read(&id)?, child_indent)
+                .expand(source, child_indent)
                 .with_context(|| format!("Including {name}"))?;
             self.stack.pop();
             if self.options.comments {
@@ -218,6 +230,15 @@ impl Compiler<'_> {
 
 impl Options {
     pub fn build(&self, input: &Path) -> Result<Compilation> {
+        self.build_with_source(input, None)
+    }
+
+    /// Substitute a pending edit during expansion, before signing or writing files.
+    pub fn build_with_source(
+        &self,
+        input: &Path,
+        source: Option<(&Path, &str)>,
+    ) -> Result<Compilation> {
         ensure!(
             (1..=128).contains(&self.max_depth),
             "max_depth must be 1 through 128"
@@ -234,6 +255,11 @@ impl Options {
         };
         let mut c = Compiler {
             options: self,
+            source: match source {
+                Some((file, text)) => Some((file.canonicalize()?, text)),
+                None => None,
+            },
+            source_used: false,
             dir,
             root,
             stack: vec![],
@@ -241,7 +267,15 @@ impl Options {
         };
         let id = c.resolve(input)?;
         c.stack.push(id.clone());
-        let expanded = c.expand(read(&id)?, "")?;
+        let entry = c.read_source(&id)?;
+        let expanded = c.expand(entry, "")?;
+        if let Some((file, _)) = source {
+            ensure!(
+                c.source_used,
+                "{} is not included in the build",
+                file.display()
+            );
+        }
         let code = self.line_endings.apply(c.assets(expanded)?);
         Ok(Compilation {
             endings: self.line_endings,

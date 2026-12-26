@@ -24,6 +24,12 @@ pub fn prepare(info: &Path, mode: &str) -> Result<()> {
 }
 
 pub fn prepare_info(info: &Path, bump: Bump) -> Result<()> {
+    let text = prepared_info(info, bump)?;
+    crate::output::write(info, text.as_bytes(), &[] as &[&Path], true)
+}
+
+/// Render the same metadata for a standalone prepare or an in-memory build.
+pub fn prepared_info(info: &Path, bump: Bump) -> Result<String> {
     let mut text =
         fs::read_to_string(info).with_context(|| format!("Reading {}", info.display()))?;
     let index = match bump {
@@ -57,13 +63,7 @@ pub fn prepare_info(info: &Path, bump: Bump) -> Result<()> {
         println!("generating guid for plugin");
         text.replace_range(marker.range(), &Uuid::new_v4().to_string());
     }
-    crate::output::write(
-        info,
-        text.replace("\r\n", "\n").replace('\n', "\r\n").as_bytes(),
-        &[] as &[&Path],
-        true,
-    )?;
-    Ok(())
+    Ok(text.replace("\r\n", "\n").replace('\n', "\r\n"))
 }
 
 pub fn documents() -> Result<PathBuf> {

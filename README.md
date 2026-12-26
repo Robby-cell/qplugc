@@ -43,16 +43,16 @@ cargo fmt --check
 
 ## Configuration
 
-Use `qplugc compile examples/demo/qsys.toml` to build the example. Both `compile` and `build` accept a positional `.toml` project file. For any command, you can pass the project with `-c path/to/qsys.toml`. Flags override TOML. TOML paths resolve against the file's directory. Command-line paths resolve against the working directory. Unknown settings produce an error. See [the example](examples/demo/qsys.toml) and run `qplugc <command> --help` for flags.
+Use `qplugc compile examples/demo/qsys.toml` to build the example. `prepare`, `compile` and `build` accept a positional `.toml` project file. For any command, you can pass the project with `-c path/to/qsys.toml`. Flags override TOML. TOML paths resolve against the file's directory. Command-line paths resolve against the working directory. Unknown settings produce an error. See [the example](examples/demo/qsys.toml) and run `qplugc <command> --help` for flags.
 
 | Section | Settings and defaults |
 |---|---|
 | compile | input is required unless supplied on the command line. output defaults to the input with a .qplug extension. root defaults to the input directory. comments defaults to false. max_depth defaults to 64, with range 1–128. line_endings accepts native, lf, crlf or preserve. |
 | package | input defaults to the configured compile artifact. mode defaults to core-and-emulate. output defaults to .qplugx for legacy or .qplugx2 for other modes. |
-| prepare | info defaults to info.lua. bump accepts none (default), major, minor, fix or dev. Uses line-based, double-quoted BuildVersion and Id assignments. Even with none, it replaces an Id placeholder and normalizes to CRLF. |
+| prepare | info defaults to info.lua. bump accepts none, major, minor, fix or dev (default). Uses line-based, double-quoted BuildVersion and Id assignments. Even with none, it replaces an Id placeholder and normalizes to CRLF. |
 | deploy | input defaults to the configured compile artifact. documents selects the Documents root. Fallbacks are QSYS_DOCUMENTS, then Windows MyDocuments via PowerShell or $HOME/Documents. |
 
-The five package modes are legacy, core-only, core-and-emulate, core-only-v3 and core-and-emulate-v3. The original PascalCase spellings work too. Modern modes require the literal runtime marker `if Controls then`. Each command runs one stage. Package and deploy read an existing artifact. If you override the compiler output on the command line, pass that path to subsequent commands too.
+The five package modes are legacy, core-only, core-and-emulate, core-only-v3 and core-and-emulate-v3. The original PascalCase spellings work too. Modern modes require the literal runtime marker `if Controls then`. Package and deploy read an existing artifact. If you override the compiler output on the command line, pass that path to subsequent commands too.
 
 ```sh
 qplugc compile main.lua --comments --line-endings lf -o build/MyPlugin.qplug
@@ -60,6 +60,20 @@ qplugc package build/MyPlugin.qplug -m core-only-v3
 qplugc deploy build/MyPlugin.qplug --documents ./staging
 qplugc uuid
 ```
+
+## Build with versioning and encryption
+
+`build` and `compile` share the same options. By default they leave metadata alone and emit a plain plugin. Choose one of these examples for a single build.
+
+```sh
+qplugc build qsys.toml --bump
+qplugc build qsys.toml --bump fix --encrypt
+qplugc build qsys.toml --encrypt -m core-only-v3 -o dist/Release.qplugx2
+```
+
+`--bump` runs preparation using `prepare.bump` (default `dev`). An explicit component overrides that setting and resets all components to its right. For example, `--bump fix` changes `1.2.3.4` to `1.2.4.0`. Use `--bump none` to prepare the GUID and line endings while keeping the version. If you already ran `prepare`, omit `--bump` to avoid a second increment. The metadata file must be part of the Lua source. Without a project file it defaults to `info.lua` under the compiler root. Use `--info PATH` to override it.
+
+`--encrypt` packages the freshly compiled code in memory and writes only the encrypted file. It uses `package.mode` and `package.output` unless overridden with `-m` and `-o`. With no package output configured, the compiler output path gets the selected mode's extension. Use `--check` to try these options without changing any files. The build saves metadata after it writes the output, so a failed compilation, encryption or output write leaves the version unchanged.
 
 Compilation expands Lua include directives recursively and then encodes assets. Both resolve from the same root. It rejects missing or out-of-root files and recursive includes. The preserve option skips final line-ending normalization. Expanded include lines use platform endings. Use `--check` to expand in memory. Signing requires an explicit `--signing-key PATH` pointing to your own RSAKeyValue XML file. No private keys are included.
 

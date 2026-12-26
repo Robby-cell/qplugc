@@ -27,6 +27,16 @@ pub fn write(
     sources: &[impl AsRef<Path>],
     overwrite: bool,
 ) -> Result<()> {
+    let tmp = stage(path, bytes, sources, overwrite)?;
+    commit(tmp, path, overwrite)
+}
+
+pub fn stage(
+    path: &Path,
+    bytes: &[u8],
+    sources: &[impl AsRef<Path>],
+    overwrite: bool,
+) -> Result<NamedTempFile> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -57,6 +67,10 @@ pub fn write(
             .set_permissions(fs::metadata(path)?.permissions())?;
     }
     tmp.as_file().sync_all()?;
+    Ok(tmp)
+}
+
+pub fn commit(tmp: NamedTempFile, path: &Path, overwrite: bool) -> Result<()> {
     if overwrite {
         tmp.persist(path)
     } else {

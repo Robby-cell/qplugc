@@ -43,11 +43,11 @@ pub struct Deploy {
 #[derive(Default, Debug, Clone, Copy, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Bump {
-    #[default]
     None,
     Major,
     Minor,
     Fix,
+    #[default]
     Dev,
 }
 #[derive(Default, Deserialize)]

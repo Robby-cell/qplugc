@@ -194,3 +194,103 @@ fn compiler_preserves_unicode_across_input_encodings() {
         assert_eq!(qsys_tools::compiler::compile(&file, false).unwrap(), lua);
     }
 }
+
+#[test]
+fn prepare_defaults_to_dev_and_respects_overrides() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let info = dir.join("info.lua");
+    fs::write(&info, "BuildVersion = \"1.2.3.4\"\n").unwrap();
+    run(dir, &["prepare"], true);
+    assert_eq!(
+        fs::read_to_string(&info).unwrap(),
+        "BuildVersion = \"1.2.3.5\"\r\n"
+    );
+    fs::write(dir.join("project.toml"), "[prepare]\nbump='none'").unwrap();
+    run(dir, &["prepare", "project.toml"], true);
+    assert!(fs::read_to_string(&info).unwrap().contains("1.2.3.5"));
+    run(dir, &["prepare", "project.toml", "--bump", "minor"], true);
+    assert!(fs::read_to_string(info).unwrap().contains("1.3.0.0"));
+}
+
+#[test]
+fn build_prepares_once_and_encrypts_in_memory() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let info = dir.join("metadata.lua");
+    let original = "BuildVersion = \"1.2.3.4\"\nId = \"<guid>\"\n";
+    fs::write(&info, original).unwrap();
+    fs::write(
+        dir.join("main.lua"),
+        "--[[ #include \"metadata.lua\" ]]\nif Controls then\nend",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("project.toml"),
+        r#"
+[compile]
+input="main.lua"
+output="dist/test.qplug"
+[prepare]
+info="metadata.lua"
+bump="fix"
+[package]
+mode="core-only-v3"
+"#,
+    )
+    .unwrap();
+    run(
+        dir,
+        &["build", "project.toml", "--bump", "--encrypt", "--check"],
+        true,
+    );
+    assert!(!dir.join("dist").exists());
+    assert_eq!(fs::read_to_string(&info).unwrap(), original);
+    run(dir, &["build", "project.toml", "--bump", "--encrypt"], true);
+    let encrypted = fs::read(dir.join("dist/test.qplugx2")).unwrap();
+    assert_eq!(
+        qsys_tools::envelope::parse_strict(&encrypted).unwrap()["mode"],
+        "CoreOnlyV3"
+    );
+    let plain = dir.join("dist/test.qplug");
+    assert!(!plain.exists());
+    let updated = fs::read_to_string(&info).unwrap();
+    assert!(updated.contains("1.2.4.0") && !updated.contains("<guid>"));
+    run(
+        dir,
+        &["build", "project.toml", "--bump", "--encrypt"],
+        false,
+    );
+    run(dir, &["build", "project.toml"], true);
+    assert_eq!(fs::read_to_string(&info).unwrap(), updated);
+    run(
+        dir,
+        &["build", "project.toml", "--bump", "major", "--force"],
+        true,
+    );
+    for path in [info, plain] {
+        assert!(fs::read_to_string(path).unwrap().contains("2.0.0.0"));
+    }
+}
+
+#[test]
+fn failing_encryption_does_not_consume_a_version() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let info = dir.join("info.lua");
+    let original = "BuildVersion = \"1.2.3.4\"\n";
+    fs::write(&info, original).unwrap();
+    fs::write(dir.join("main.lua"), "--[[ #include \"info.lua\" ]]").unwrap();
+    run(
+        dir,
+        &["build", "main.lua", "--bump", "dev", "--encrypt"],
+        false,
+    );
+    assert_eq!(fs::read_to_string(&info).unwrap(), original);
+    run(
+        dir,
+        &["build", "main.lua", "--encrypt", "-m", "legacy"],
+        true,
+    );
+    assert!(dir.join("main.qplugx").exists());
+}
